@@ -1,0 +1,64 @@
+syntax = "proto3";
+
+message TestInt {
+    int32 value = 1;
+}
+
+message TestScalars {
+    string name = 1;
+    bytes data = 2;
+    bool flag = 3;
+    float f = 4;
+    double d = 5;
+}
+
+message TestRepeated {
+    repeated int32 numbers = 1;
+    repeated string names = 2;
+}
+
+message TestMap {
+    map<string, int32> counts = 1;
+}
+
+enum Status {
+    UNKNOWN = 0;
+    ACTIVE = 1;
+    DISABLED = 2;
+}
+
+message Address {
+    string city = 1;
+    string zip = 2;
+}
+
+message TestNested {
+    Status status = 1;
+    Address address = 2;
+    repeated Address addresses = 3;
+}
+
+message TestFull {
+    int32 id = 1;
+    string name = 2;
+    bool active = 3;
+    double weight = 4;
+    Status status = 5;
+    Address address = 6;
+    repeated int32 numbers = 7;
+    repeated string tags = 8;
+    map<string, int32> counts = 9;
+    repeated Address addresses = 10;
+}
+
+message TestWireHints {
+    sint32 s32 = 1;
+    sint64 s64 = 2;
+    uint32 u32 = 3;
+    uint64 u64 = 4;
+    int64 i64 = 5;
+    float f = 6;
+    repeated bool flags = 7;
+    repeated float scores = 8;
+    repeated double weights = 9;
+}

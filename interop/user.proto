@@ -1,0 +1,20 @@
+syntax = "proto3";
+package testapp;
+
+message GetUserRequest {
+    int32 id = 1;
+}
+
+message User {
+    int32 id = 1;
+    string name = 2;
+}
+
+service UserService {
+    // Wire method name must match exactly, case-sensitive -- the Python
+    // side never overrode it, so its wire name is the literal Python
+    // method name "get_user", not the PascalCase "GetUser" gRPC convention
+    // would normally suggest.
+    rpc get_user(GetUserRequest) returns (User);
+    rpc Echo(User) returns (User);
+}
