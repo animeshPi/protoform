@@ -119,26 +119,25 @@ def test_two_map_fields_that_collapse_to_one_entry_name_are_refused():
         build_file_descriptor_set("shop", [Clash])
 
 
-# ---- the encoder ignores a value-type hint, so the schema must refuse one ----
+# ---- a hint on a dict field describes the VALUE; dict[str, int] with no
+#      hint stays int32 for backward compatibility ----
 
 
-@pytest.mark.parametrize("hint", [INT64, SINT32])
-def test_map_with_a_value_hint_the_encoder_would_ignore_is_refused(hint):
-    class Bad(Message):
+@pytest.mark.parametrize(
+    "hint, wire_type",
+    [
+        (INT64, descriptor_pb2.FieldDescriptorProto.TYPE_INT64),
+        (SINT32, descriptor_pb2.FieldDescriptorProto.TYPE_SINT32),
+        (INT32, descriptor_pb2.FieldDescriptorProto.TYPE_INT32),
+    ],
+)
+def test_value_hint_is_reflected_in_the_entry_type(hint, wire_type):
+    class Hinted(Message):
         m: dict[str, int] = Field(1, type=hint)
 
-    with pytest.raises(TypeError, match="int32"):
-        Bad._ensure_schema()
-
-
-def test_map_with_explicit_int32_hint_is_fine():
-    class Ok(Message):
-        m: dict[str, int] = Field(1, type=INT32)
-
-    assert (
-        Ok(m={"a": -1}).to_bytes()
-        == Ok.from_bytes(Ok(m={"a": -1}).to_bytes()).to_bytes()
-    )
+    file = _file(build_file_descriptor_set("shop", [Hinted]))
+    entry = file.message_type[0].nested_type[0]
+    assert entry.field[1].type == wire_type
 
 
 # ---- oracle 1: protoc's own descriptor for the equivalent .proto ----

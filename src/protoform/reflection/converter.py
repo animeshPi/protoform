@@ -3,10 +3,10 @@ Converts protoform Message/Service classes into real FileDescriptorSet
 bytes, using protoform's own encoder (see descriptor_schema.py for why:
 no new runtime dependency on the `protobuf` package).
 
-Map fields (dict[str, int]) become `repeated Owner.XxxEntry`, with a
-synthesized nested XxxEntry type {string key = 1; int32 value = 2;} carrying
-options.map_entry = true -- exactly what protoc derives from `map<string,
-int32>`, so other languages generate a native map type.
+Map fields (dict[K, V]) become `repeated Owner.XxxEntry`, with a
+synthesized nested XxxEntry type {K key = 1; V value = 2;} carrying
+options.map_entry = true -- exactly what protoc derives from `map<K, V>`,
+so other languages generate a native map type.
 """
 
 from __future__ import annotations
@@ -64,24 +64,30 @@ def _map_entry_name(field_name: str) -> str:
     return "".join(out) + "Entry"
 
 
-def _encode_map_entry_descriptor(entry_name: str) -> bytes:
-    """DescriptorProto for the nested map-entry type of a dict[str, int]
-    field: `{ string key = 1; int32 value = 2; }` with options.map_entry
-    set. The value is always int32 because that is what the encoder always
-    writes for maps (encode_string_to_int32_map_field) -- the descriptor
-    has to describe the bytes actually emitted, not a hint that the
-    encoder ignores."""
+def _encode_map_entry_descriptor(entry_name: str, fs, package: str) -> bytes:
+    """DescriptorProto for the nested map-entry type behind a map field:
+    `{ K key = 1; V value = 2; }` with options.map_entry set, K and V being
+    the field's real key and value types."""
+    key_type, _ = _scalar_type_and_name(fs.key_kind, fs.key_hint, None, None, package)
+    value_type, value_type_name = _scalar_type_and_name(
+        fs.kind, fs.wire_hint, fs.enum_type, fs.message_type, package
+    )
+
     key = bytearray()
     key += encode_string_field(ds.FIELD_DESCRIPTOR_PROTO["name"], "key")
     key += _encode_varint_field(ds.FIELD_DESCRIPTOR_PROTO["number"], 1)
     key += _encode_varint_field(ds.FIELD_DESCRIPTOR_PROTO["label"], ds.LABEL_OPTIONAL)
-    key += _encode_varint_field(ds.FIELD_DESCRIPTOR_PROTO["type"], ds.TYPE_STRING)
+    key += _encode_varint_field(ds.FIELD_DESCRIPTOR_PROTO["type"], key_type)
 
     value = bytearray()
     value += encode_string_field(ds.FIELD_DESCRIPTOR_PROTO["name"], "value")
     value += _encode_varint_field(ds.FIELD_DESCRIPTOR_PROTO["number"], 2)
     value += _encode_varint_field(ds.FIELD_DESCRIPTOR_PROTO["label"], ds.LABEL_OPTIONAL)
-    value += _encode_varint_field(ds.FIELD_DESCRIPTOR_PROTO["type"], ds.TYPE_INT32)
+    value += _encode_varint_field(ds.FIELD_DESCRIPTOR_PROTO["type"], value_type)
+    if value_type_name is not None:
+        value += encode_string_field(
+            ds.FIELD_DESCRIPTOR_PROTO["type_name"], value_type_name
+        )
 
     # MessageOptions { bool map_entry = 7; } -- written unconditionally;
     # encode_bool_field would omit a false, but here it is always true.
@@ -100,25 +106,33 @@ def _encode_map_entry_descriptor(entry_name: str) -> bytes:
     return bytes(out)
 
 
+def _scalar_type_and_name(
+    kind, wire_hint, enum_type, message_type, package: str
+) -> tuple[int, str | None]:
+    if kind is FieldKind.STRING:
+        return ds.TYPE_STRING, None
+    if kind is FieldKind.BYTES:
+        return ds.TYPE_BYTES, None
+    if kind is FieldKind.BOOL:
+        return ds.TYPE_BOOL, None
+    if kind in (FieldKind.INT, FieldKind.FLOATING):
+        return _WIRE_HINT_TO_TYPE[wire_hint], None
+    if kind is FieldKind.ENUM:
+        return ds.TYPE_ENUM, _qualify(package, enum_type.__name__)
+    if kind is FieldKind.MESSAGE:
+        return ds.TYPE_MESSAGE, _qualify(package, message_type.__name__)
+    raise NotImplementedError(
+        f"unsupported field kind for descriptor generation: {kind}"
+    )
+
+
 def _field_type_and_type_name(fs, package: str) -> tuple[int, str | None]:
     if fs.is_map:
         raise AssertionError(
             "map fields are encoded by _encode_descriptor_proto, not here"
         )
-    if fs.kind is FieldKind.STRING:
-        return ds.TYPE_STRING, None
-    if fs.kind is FieldKind.BYTES:
-        return ds.TYPE_BYTES, None
-    if fs.kind is FieldKind.BOOL:
-        return ds.TYPE_BOOL, None
-    if fs.kind in (FieldKind.INT, FieldKind.FLOATING):
-        return _WIRE_HINT_TO_TYPE[fs.wire_hint], None
-    if fs.kind is FieldKind.ENUM:
-        return ds.TYPE_ENUM, _qualify(package, fs.enum_type.__name__)
-    if fs.kind is FieldKind.MESSAGE:
-        return ds.TYPE_MESSAGE, _qualify(package, fs.message_type.__name__)
-    raise NotImplementedError(
-        f"unsupported field kind for descriptor generation: {fs.kind}"
+    return _scalar_type_and_name(
+        fs.kind, fs.wire_hint, fs.enum_type, fs.message_type, package
     )
 
 
@@ -154,25 +168,28 @@ def _encode_descriptor_proto(message_cls, package: str) -> bytes:
         _encode_field_descriptor_proto(fs, package, owner) for fs in schema.fields
     ]
 
-    entries: dict[str, str] = {}  # entry type name -> the field that produced it
+    entries: dict[str, object] = {}  # entry type name -> the field that produced it
     for fs in schema.fields:
         if not fs.is_map:
             continue
         entry_name = _map_entry_name(fs.name)
         if entry_name in entries:
             raise ValueError(
-                f"{owner}: map fields {entries[entry_name]!r} and {fs.name!r} "
+                f"{owner}: map fields {entries[entry_name].name!r} and {fs.name!r} "
                 f"would both generate a nested type named {entry_name!r}; "
                 f"rename one of them."
             )
-        entries[entry_name] = fs.name
+        entries[entry_name] = fs
 
     out = bytearray()
     out += encode_string_field(ds.DESCRIPTOR_PROTO["name"], owner)
     out += encode_repeated_message_field(ds.DESCRIPTOR_PROTO["field"], field_bytes_list)
     out += encode_repeated_message_field(
         ds.DESCRIPTOR_PROTO["nested_type"],
-        [_encode_map_entry_descriptor(name) for name in entries],
+        [
+            _encode_map_entry_descriptor(name, fs, package)
+            for name, fs in entries.items()
+        ],
     )
     return bytes(out)
 
